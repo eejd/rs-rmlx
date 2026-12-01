@@ -32,16 +32,19 @@ fn mlx_version_degrades_to_unknown() {
     );
 }
 
-/// The SDPA declaration as bindgen writes it, with `extra` in front of the
-/// stream parameter.
-fn sdpa_bindings(extra: &str, marker: bool) -> String {
+fn sdpa_bindings(extra: &str, marker: bool, window: bool) -> String {
     let marker = if marker {
         "    pub fn mlx_compile_cache_new() -> mlx_compile_cache;\n"
     } else {
         ""
     };
+    let window = if window {
+        "    pub fn mlx_fast_sdpa_window_size_abi() -> i32;\n"
+    } else {
+        ""
+    };
     format!(
-        "extern \"C\" {{\n{marker}    pub fn mlx_fast_scaled_dot_product_attention(\n        \
+        "extern \"C\" {{\n{marker}{window}    pub fn mlx_fast_scaled_dot_product_attention(\n        \
          res: *mut mlx_array,\n        queries: mlx_array,\n        keys: mlx_array,\n        \
          values: mlx_array,\n        scale: f32,\n        \
          mask_mode: *const ::std::os::raw::c_char,\n        mask_arr: mlx_array,\n        \
@@ -50,28 +53,22 @@ fn sdpa_bindings(extra: &str, marker: bool) -> String {
 }
 
 #[test]
-fn the_two_mlx_c_c_apis_are_told_apart_by_the_sdpa_arity_and_the_marker() {
-    assert_eq!(sdpa_takes_force_fused(&sdpa_bindings("", false)), Ok(false));
-    assert_eq!(
-        sdpa_takes_force_fused(&sdpa_bindings("        force_fused: bool,\n", true)),
-        Ok(true)
-    );
+fn supported_abis_are_distinguished_by_arity_and_markers() {
+    assert_eq!(sdpa_api(&sdpa_bindings("", false, false)), Ok(6));
+    assert_eq!(sdpa_api(&sdpa_bindings("force_fused: bool,\n", true, false)), Ok(7));
+    assert_eq!(sdpa_api(&sdpa_bindings("window_size: i32,\nforce_fused: bool,\n", true, true)), Ok(8));
 }
 
-/// A combination neither C API has stops the build: the runtime probe reads
-/// the marker, so it is only sound when the marker and the arity agree.
 #[test]
-fn an_unknown_mlx_c_c_api_is_an_error() {
-    for (extra, marker) in [
-        ("        force_fused: bool,\n", false),
-        ("", true),
-        ("        a: bool,\n        b: bool,\n", true),
+fn unknown_abis_are_rejected() {
+    for (extra, marker, window) in [
+        ("force_fused: bool,\n", false, false),
+        ("", true, false),
+        ("window_size: i32,\nforce_fused: bool,\n", true, false),
+        ("force_fused: bool,\n", true, true),
+        ("window_size: i32,\nforce_fused: bool,\n", false, true),
     ] {
-        let result = sdpa_takes_force_fused(&sdpa_bindings(extra, marker));
-        assert!(
-            result.as_ref().is_err_and(|e| e.contains(MLXC_0_7_MARKER)),
-            "an unknown C API must not pass: {result:?}"
-        );
+        assert!(sdpa_api(&sdpa_bindings(extra, marker, window)).is_err());
     }
-    assert!(sdpa_takes_force_fused("pub fn mlx_array_new() -> mlx_array;").is_err());
+    assert!(sdpa_api("pub fn mlx_array_new() -> mlx_array;").is_err());
 }

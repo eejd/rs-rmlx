@@ -2,18 +2,15 @@ use super::*;
 
 #[test]
 fn only_the_same_c_api_on_both_sides_is_a_match() {
-    for compiled in [CApi::V0_6, CApi::V0_7] {
-        assert_eq!(
-            CApiVerdict::classify(compiled, compiled),
-            CApiVerdict::Match(compiled)
-        );
-        assert_eq!(
-            CApiVerdict::classify(compiled, compiled.other()),
-            CApiVerdict::Mismatch {
-                compiled,
-                loaded: compiled.other()
-            }
-        );
+    for compiled in [CApi::V0_6, CApi::V0_7, CApi::Window] {
+        for loaded in [CApi::V0_6, CApi::V0_7, CApi::Window, CApi::Unknown] {
+            let expected = if compiled == loaded {
+                CApiVerdict::Match(compiled)
+            } else {
+                CApiVerdict::Mismatch { compiled, loaded }
+            };
+            assert_eq!(CApiVerdict::classify(compiled, loaded), expected);
+        }
     }
 }
 

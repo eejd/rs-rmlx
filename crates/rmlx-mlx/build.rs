@@ -183,21 +183,23 @@ fn main() {
         .filter(|line| !line.trim_start().starts_with("#!["))
         .collect::<Vec<_>>()
         .join("\n");
-    // The one call whose argument list differs between the mlx-c C APIs is
-    // compiled per `mlxc_c_api_0_7`. `src/c_api.rs` compares that choice with
-    // the `libmlxc.dylib` the process loads, through the marker named here.
-    // The two headers that declare the call and the marker re-run this script.
+    // Both headers declaring the SDPA call and its ABI markers trigger a rebuild.
     for header in ["fast.h", "compile.h"] {
         rerun_if_present(&format!("{mlx_c_prefix}/include/mlx/c/{header}"));
     }
-    let force_fused = sdpa_takes_force_fused(&cleaned).unwrap_or_else(|e| {
+    let api = sdpa_api(&cleaned).unwrap_or_else(|e| {
         panic!("rmlx-mlx build.rs: unknown mlx-c C API at {mlx_c_prefix}: {e}")
     });
     println!("cargo::rustc-check-cfg=cfg(mlxc_c_api_0_7)");
-    if force_fused {
+    println!("cargo::rustc-check-cfg=cfg(mlxc_c_api_window)");
+    if api >= 7 {
         println!("cargo:rustc-cfg=mlxc_c_api_0_7");
     }
+    if api == 8 {
+        println!("cargo:rustc-cfg=mlxc_c_api_window");
+    }
     println!("cargo:rustc-env=RMLX_MLXC_0_7_MARKER={MLXC_0_7_MARKER}");
+    println!("cargo:rustc-env=RMLX_MLXC_WINDOW_MARKER={MLXC_WINDOW_MARKER}");
 
     std::fs::write(&bindings_path, cleaned)
         .expect("rmlx-mlx build.rs: could not rewrite bindings.rs after strip");
