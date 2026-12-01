@@ -11,8 +11,8 @@
 //! [`verdict`] compares the two once per process. The SDPA wrapper refuses the
 //! call on a mismatch, and the one-shot MLX init logs it as an error.
 //!
-//! The probe tells the 0.6 C API from the 0.7 one and nothing else. A later
-//! mlx-c that keeps the 0.7 marker and changes another signature reads as 0.7.
+//! The window-size ABI uses a dedicated export because it otherwise has the
+//! same symbol name and version as an incompatible unpatched mlx-c.
 
 use std::ffi::{c_char, c_void, CString};
 use std::sync::OnceLock;
@@ -26,11 +26,17 @@ pub(crate) enum CApi {
     V0_6,
     /// mlx-c 0.7: the same function takes 10, with `force_fused`.
     V0_7,
+    /// Patched mlx-c SDPA with `window_size`.
+    Window,
+    /// An unrecognized marker version must never be treated as compatible.
+    Unknown,
 }
 
 impl CApi {
     /// The C API of the headers `build.rs` compiled this crate against.
-    pub(crate) const COMPILED: Self = if cfg!(mlxc_c_api_0_7) {
+    pub(crate) const COMPILED: Self = if cfg!(mlxc_c_api_window) {
+        Self::Window
+    } else if cfg!(mlxc_c_api_0_7) {
         Self::V0_7
     } else {
         Self::V0_6
@@ -42,6 +48,8 @@ impl CApi {
         match self {
             Self::V0_6 => Self::V0_7,
             Self::V0_7 => Self::V0_6,
+            Self::Window => Self::V0_7,
+            Self::Unknown => Self::V0_6,
         }
     }
 
@@ -49,6 +57,8 @@ impl CApi {
         match self {
             Self::V0_6 => "mlx-c 0.6",
             Self::V0_7 => "mlx-c 0.7",
+            Self::Window => "mlx-c window-size",
+            Self::Unknown => "unknown mlx-c",
         }
     }
 }
@@ -102,10 +112,11 @@ pub(crate) fn verdict() -> CApiVerdict {
     *VERDICT.get_or_init(|| CApiVerdict::classify(CApi::COMPILED, loaded()))
 }
 
-/// The C API of the loaded `libmlxc.dylib`, from whether it exports the
-/// marker function of the 0.7 C API (declared once, in `build_support.rs`).
+/// Classify the loaded library using its ABI marker exports.
 fn loaded() -> CApi {
-    if process_exports(env!("RMLX_MLXC_0_7_MARKER")) {
+    if let Some(version) = window_marker_version() {
+        if version == 1 { CApi::Window } else { CApi::Unknown }
+    } else if process_exports(env!("RMLX_MLXC_0_7_MARKER")) {
         CApi::V0_7
     } else {
         CApi::V0_6
@@ -141,6 +152,19 @@ pub(crate) fn process_exports(symbol: &str) -> bool {
     // dereferenced or called.
     let found = unsafe { dlsym(rtld_default, symbol.as_ptr()) };
     !found.is_null()
+}
+
+/// Read the versioned window ABI marker when present.
+fn window_marker_version() -> Option<i32> {
+    let name = CString::new(env!("RMLX_MLXC_WINDOW_MARKER")).expect("marker has no NUL");
+    let handle = std::ptr::without_provenance_mut::<c_void>(usize::MAX - 1);
+    let symbol = unsafe { dlsym(handle, name.as_ptr()) };
+    if symbol.is_null() {
+        return None;
+    }
+    // The marker contract declares `int marker(void)`.
+    let marker: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(symbol) };
+    Some(unsafe { marker() })
 }
 
 #[cfg(test)]

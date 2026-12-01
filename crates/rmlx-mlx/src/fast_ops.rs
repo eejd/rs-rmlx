@@ -535,6 +535,9 @@ fn attention_node(
                 k.inner,
                 v.inner,
                 scale,
+                // -1 preserves the historical unbounded attention behavior.
+                #[cfg(mlxc_c_api_window)]
+                -1,
                 mode_cstr.as_ptr(),
                 mask_inner,
                 sinks_null,

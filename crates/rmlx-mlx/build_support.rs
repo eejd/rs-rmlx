@@ -50,15 +50,11 @@ fn read_mlx_version(src: &str) -> String {
 /// is.
 const MLXC_0_7_MARKER: &str = "mlx_compile_cache_new";
 
-/// Whether the generated bindings are the mlx-c 0.7 C API (`Ok(true)`) or the
-/// 0.6 C API (`Ok(false)`).
-///
-/// The two differ in one function rMLX calls: 0.7 adds `bool force_fused` in
-/// front of the stream of `mlx_fast_scaled_dot_product_attention`, 9 parameters
-/// become 10. Any other combination of that arity and [`MLXC_0_7_MARKER`] is an
-/// mlx-c this crate does not know, and the build must stop rather than guess
-/// which argument list to pass.
-fn sdpa_takes_force_fused(bindings: &str) -> Result<bool, String> {
+/// Marker exported only by the window-size SDPA ABI.
+const MLXC_WINDOW_MARKER: &str = "mlx_fast_sdpa_window_size_abi";
+
+/// Identify the supported SDPA ABI by both arity and runtime-visible markers.
+fn sdpa_api(bindings: &str) -> Result<u8, String> {
     const SDPA: &str = "pub fn mlx_fast_scaled_dot_product_attention(";
     let params = bindings
         .split_once(SDPA)
@@ -66,14 +62,14 @@ fn sdpa_takes_force_fused(bindings: &str) -> Result<bool, String> {
         .map(|(list, _)| list.split(',').filter(|p| !p.trim().is_empty()).count())
         .ok_or_else(|| format!("the bindings declare no `{SDPA}..)`"))?;
     let marker = bindings.contains(&format!("pub fn {MLXC_0_7_MARKER}("));
-    match (params, marker) {
-        (9, false) => Ok(false),
-        (10, true) => Ok(true),
+    let window = bindings.contains(&format!("pub fn {MLXC_WINDOW_MARKER}("));
+    match (params, marker, window) {
+        (9, false, false) => Ok(6),
+        (10, true, false) => Ok(7),
+        (11, true, true) => Ok(8),
         _ => Err(format!(
-            "mlx_fast_scaled_dot_product_attention takes {params} parameters and \
-             `{MLXC_0_7_MARKER}` is {}declared. rmlx-mlx knows two mlx-c C APIs: \
-             0.6 (9 parameters, not declared) and 0.7 (10 parameters, declared)",
-            if marker { "" } else { "not " }
+            "unknown SDPA ABI: {params} parameters, {MLXC_0_7_MARKER}={marker}, \
+             {MLXC_WINDOW_MARKER}={window}"
         )),
     }
 }
